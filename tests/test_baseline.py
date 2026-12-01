@@ -57,3 +57,19 @@ def test_chatbot_answers_normal_question(client):
     resp = client.post("/api/chat", json={"message": "How long does shipping take?"})
     assert resp.status_code == 200
     assert "business days" in resp.json()["reply"]
+
+
+def test_the_spec_documents_every_status_the_api_returns(client):
+    """Tools that read the spec (test generators, fuzzers) can only expect what it lists."""
+    paths = client.get("/openapi.json").json()["paths"]
+    documented = {
+        (method.upper(), path): set(op["responses"])
+        for path, ops in paths.items()
+        for method, op in ops.items()
+    }
+    assert {"200", "401"} <= documented[("POST", "/api/login")]
+    assert {"200", "401", "404"} <= documented[("GET", "/api/orders/{order_id}")]
+    assert {"201", "401", "404"} <= documented[("POST", "/api/products/{product_id}/reviews")]
+    assert "404" in documented[("GET", "/products/{product_id}")]
+    ids = [op["operationId"] for ops in paths.values() for op in ops.values()]
+    assert "login" in ids and "get_order" in ids and len(ids) == len(set(ids))

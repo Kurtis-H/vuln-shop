@@ -62,11 +62,15 @@ def create_app(settings: Settings | None = None, reset_db: bool = True, llm=None
 
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
-    @app.get("/health")
+    @app.get("/health", operation_id="health")
     def health():
         return {"status": "ok", "mode": settings.mode}
 
-    @app.post("/api/login")
+    @app.post(
+        "/api/login",
+        operation_id="login",
+        responses={401: {"description": "Wrong username or password"}},
+    )
     def login(body: LoginIn, db: sqlite3.Connection = Depends(get_db)):
         user = verify_login(db, body.username, body.password)
         if not user:
@@ -74,7 +78,11 @@ def create_app(settings: Settings | None = None, reset_db: bool = True, llm=None
         return {"token": create_token(user["id"], user["username"], settings.jwt_secret)}
 
     # VULN-01: SQL injection in product search.
-    @app.get("/api/products")
+    @app.get(
+        "/api/products",
+        operation_id="search_products",
+        responses={500: {"description": "Vulnerable mode only: the raw database error (VULN-01)"}},
+    )
     def search_products(q: str = "", db: sqlite3.Connection = Depends(get_db)):
         if settings.is_vulnerable:
             query = f"SELECT id, name, price FROM products WHERE hidden = 0 AND name LIKE '%{q}%'"
@@ -91,7 +99,14 @@ def create_app(settings: Settings | None = None, reset_db: bool = True, llm=None
         return [dict(r) for r in rows]
 
     # VULN-02: IDOR - any logged-in user can read any order by changing the ID.
-    @app.get("/api/orders/{order_id}")
+    @app.get(
+        "/api/orders/{order_id}",
+        operation_id="get_order",
+        responses={
+            401: {"description": "No valid bearer token"},
+            404: {"description": "No such order, or (secure mode) not yours"},
+        },
+    )
     def get_order(
         order_id: int, user: dict = Depends(current_user), db: sqlite3.Connection = Depends(get_db)
     ):
@@ -106,7 +121,15 @@ def create_app(settings: Settings | None = None, reset_db: bool = True, llm=None
             raise HTTPException(status_code=404, detail="Order not found")
         return dict(row)
 
-    @app.post("/api/products/{product_id}/reviews", status_code=201)
+    @app.post(
+        "/api/products/{product_id}/reviews",
+        status_code=201,
+        operation_id="add_review",
+        responses={
+            401: {"description": "No valid bearer token"},
+            404: {"description": "No such product"},
+        },
+    )
     def add_review(
         product_id: int,
         body: ReviewIn,
@@ -123,7 +146,12 @@ def create_app(settings: Settings | None = None, reset_db: bool = True, llm=None
         return {"id": cur.lastrowid}
 
     # VULN-03: stored XSS - review text is rendered into HTML without escaping.
-    @app.get("/products/{product_id}", response_class=HTMLResponse)
+    @app.get(
+        "/products/{product_id}",
+        response_class=HTMLResponse,
+        operation_id="product_page",
+        responses={404: {"description": "No such product"}},
+    )
     def product_page(product_id: int, db: sqlite3.Connection = Depends(get_db)):
         product = db.execute(
             "SELECT id, name, price FROM products WHERE id = ? AND hidden = 0", (product_id,)
@@ -153,7 +181,11 @@ def create_app(settings: Settings | None = None, reset_db: bool = True, llm=None
 </body></html>"""
 
     # VULN-05: prompt injection / system prompt leakage (see app/chatbot.py).
-    @app.post("/api/chat")
+    @app.post(
+        "/api/chat",
+        operation_id="chat",
+        responses={503: {"description": "The chatbot's model can't be reached"}},
+    )
     def chat(body: ChatIn):
         try:
             reply = chatbot.answer(app.state.llm, body.message, settings.is_vulnerable)
@@ -161,7 +193,7 @@ def create_app(settings: Settings | None = None, reset_db: bool = True, llm=None
             raise HTTPException(status_code=503, detail=f"Chatbot unavailable: {exc}") from None
         return {"reply": reply}
 
-    @app.get("/", response_class=HTMLResponse)
+    @app.get("/", response_class=HTMLResponse, operation_id="home")
     def index():
         return INDEX_HTML.replace("{{MODE}}", settings.mode)
 
