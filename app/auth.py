@@ -1,5 +1,6 @@
 """Login and JWT handling."""
 
+import hmac
 import time
 
 import jwt
@@ -27,7 +28,9 @@ def verify_login(conn, username: str, password: str):
     row = conn.execute(
         "SELECT id, username, password_hash, salt FROM users WHERE username = ?", (username,)
     ).fetchone()
-    if row and hash_password(password, row["salt"]) == row["password_hash"]:
+    # compare_digest takes the same time however much of the hash matches, so
+    # timing can't reveal it (found by security-practice-lab's Semgrep rules).
+    if row and hmac.compare_digest(hash_password(password, row["salt"]), row["password_hash"]):
         return row
     return None
 
