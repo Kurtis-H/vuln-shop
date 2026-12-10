@@ -44,6 +44,12 @@ jobs:
         with:
           name: junit-report
           path: reports/junit.xml
+      - name: Report results to the quality dashboard
+        if: always()
+        uses: Kurtis-H/quality-dashboard/report@6a1ab0046ad94806e493b26bade083f79aee2797 # main
+        with:
+          results: |
+            junit Unit and security tests: reports/junit.xml
 
   docker:
     runs-on: ubuntu-latest
